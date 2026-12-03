@@ -479,7 +479,7 @@ input:focus,select:focus{outline:none;border-color:var(--ac2)}
 <script>
 "use strict";
 const K="mesada.v1";
-const BUILD="03/12 15:37";
+const BUILD="03/12 15:43";
 const DEF={
  v:1, rendimento:0,
  fixas:[],
@@ -3254,7 +3254,21 @@ async function lerPDF(buf,carregado){
     // lê o texto com um leitor à mão, sem "for await": o Safari do iPhone não o suporta em streams
     const rd=pg.streamTextContent().getReader(), tc={items:[]};
     for(;;){ const {done,value}=await rd.read(); if(done) break; if(value&&value.items) tc.items.push(...value.items); }
-    const its=tc.items.filter(t=>t.str&&t.str.trim()).map(t=>({s:t.str.replace(/\s+/g," ").trim(),x:t.transform[4],y:t.transform[5],w:t.width||0}));
+    let its=tc.items.filter(t=>t.str&&t.str.trim()).map(t=>({s:t.str.replace(/\s+/g," ").trim(),x:t.transform[4],y:t.transform[5],w:t.width||0}));
+    // colunas encostadas podem vir juntas numa peça ("1 043,50 €-324,59 €"): separar cada montante,
+    // com a posição estimada pela posição dos caracteres
+    const reM=/[-−]?\s?(?:€\s?)?\d{1,3}(?:[.\s\u00a0]\d{3})*,\d{2}(?:\s?€)?/g;
+    its=its.flatMap(t=>{
+      const ms=[...t.s.matchAll(reM)]; if(ms.length<2) return [t];
+      const n=t.s.length||1, partes=[]; let fim=0;
+      ms.forEach(m=>{
+        const antes=t.s.slice(fim,m.index).trim();
+        if(antes) partes.push({s:antes,x:t.x+t.w*fim/n,y:t.y,w:t.w*antes.length/n});
+        partes.push({s:m[0].trim(),x:t.x+t.w*m.index/n,y:t.y,w:t.w*m[0].length/n}); fim=m.index+m[0].length;
+      });
+      const depois=t.s.slice(fim).trim(); if(depois) partes.push({s:depois,x:t.x+t.w*fim/n,y:t.y,w:t.w*depois.length/n});
+      return partes;
+    });
     its.sort((a,b)=>b.y-a.y||a.x-b.x);
     const ls=[];
     its.forEach(t=>{ const l=ls.find(q=>Math.abs(q.y-t.y)<2.5); if(l) l.it.push(t); else ls.push({p:n,y:t.y,it:[t]}); });
@@ -3272,50 +3286,71 @@ function dataPDF(t,anoPadrao){
   return null;
 }
 const ehMontante=t=>/^[-+−]?\s*(€\s*)?\d{1,3}([.\s\u00a0]\d{3})*,\d{2}(\s*€)?$/.test(String(t).trim());
-// lê as linhas da tabela de movimentos: cabeçalho com data, entrada e saída
+// lê as linhas da tabela de movimentos.
+// O cabeçalho pode estar numa linha ou partido em várias ("ENTRADA DE" / "DATA TIPO DESCRIÇÃO SALDO" / "DINHEIRO"),
+// e a data também ("01" / "nov." / "2026"), como no extrato da Trade Republic. Cada movimento começa num dia.
 function movimentosPDF(L){
   const out=[]; let col=null, cur=null;
   const anos=(L.map(l=>l.txt).join(" ").match(/\b20\d\d\b/g)||[]).map(Number);
-  const anoPadrao=anos.length?anos[anos.length-1]:new Date().getFullYear();
-  const fecha=()=>{ if(cur&&cur.v!==null){ cur.a=cur.a||anoPadrao; out.push(cur); } cur=null; };
-  L.forEach((l,ix)=>{
-    const n=norm(l.txt);
-    // cabeçalho (repete-se em cada página)
-    const ent=l.it.find(t=>/entrada|money in|eingang|^in$|credito|cr[eé]dito/.test(norm(t.s)));
-    const sai=l.it.find(t=>/saida|money out|ausgang|^out$|debito|d[eé]bito/.test(norm(t.s)));
-    if(ent&&sai&&/data|date|datum/.test(n)){
-      fecha();
-      const dat=l.it.find(t=>/^(data|date|datum)$/.test(norm(t.s)));
-      const sal=l.it.find(t=>/^(saldo|balance|kontostand)/.test(norm(t.s)));
-      const prox=L[ix+1]&&L[ix+1].p===l.p?L[ix+1].it:[];   // às vezes "SAÍDA DE DINHEIRO" fica na linha de baixo
-      const sai2=prox.find(t=>/saida|money out|ausgang/.test(norm(t.s)))||sai;
-      const r=t=>t.x+t.w;
-      col={dataX:dat?dat.x:l.it[0].x, ent:r(ent), sai:r(sai2), sal:sal?r(sal):null,
-           descX:Math.min(...l.it.filter(t=>t!==dat&&t.x>(dat?dat.x:0)+5).map(t=>t.x))};
-      return;
+  const anoPadrao=anos.length?Math.max(...anos):new Date().getFullYear();
+  const N=t=>norm(t.s);
+  const fecha=()=>{ if(cur&&cur.v!==null&&cur.m){ cur.a=cur.a||anoPadrao; out.push(cur); } cur=null; };
+  const ehEnt=t=>/^(entrada|money in|zahlungseingang|eingang|credito|cr[eé]dito)/.test(N(t));
+  const ehSai=t=>/^(saida|money out|zahlungsausgang|ausgang|debito|d[eé]bito)/.test(N(t));
+  for(let ix=0;ix<L.length;ix++){
+    const l=L[ix];
+    // cabeçalho: uma linha com DATA e, nesta ou nas duas vizinhas da mesma página, entrada e saída
+    const dat=l.it.find(t=>/^(data|date|datum|buchungsdatum)$/.test(N(t)));
+    if(dat){
+      const viz=[L[ix-1],l,L[ix+1],L[ix-2],L[ix+2]].filter(q=>q&&q.p===l.p);
+      let ent=null, sai=null;
+      viz.forEach(q=>q.it.forEach(t=>{ if(!ent&&ehEnt(t)) ent=t; if(!sai&&ehSai(t)) sai=t; }));
+      if(ent&&sai&&ent.x>dat.x&&sai.x>dat.x){     // na tabela, as colunas de dinheiro ficam à direita da data
+        fecha();
+        const sal=l.it.find(t=>/^(saldo|balance|kontostand)/.test(N(t)));
+        const outros=l.it.filter(t=>t!==dat&&t.x>dat.x+5).sort((a,b)=>a.x-b.x);
+        const des=l.it.find(t=>/^(descri|description|beschreibung)/.test(N(t)));
+        col={dataX:dat.x, descX:outros.length?outros[0].x:dat.x+30, textoX:des?des.x:null,
+             ent, sai, sal:sal||null, pag:l.p};
+        // saltar as linhas do cabeçalho que vêm a seguir ("DINHEIRO")
+        while(L[ix+1]&&L[ix+1].p===l.p&&L[ix+1].it.every(t=>/^((dinheiro|money|geld|in|out)\s*)+$/.test(N(t))||ehEnt(t)||ehSai(t))) ix++;
+        continue;
+      }
     }
-    if(!col) return;
-    if(/^(data|date)\b/.test(n)&&/saida|money out/.test(n)) return;
+    if(!col) continue;
+    if(l.p!==col.pag&&!l.it.some(t=>Math.abs(t.x-col.dataX)<8||t.x>=col.descX-2)) continue;
+    const txt=norm(l.txt);
+    if(/^(pagina|page|seite)\b|\bp[aá]gina \d+ de \d+/.test(txt)) continue;        // rodapé
+    // título de outra secção (só maiúsculas, uma peça, na margem): a tabela acabou
+    if(l.it.length===1&&l.it[0].s.length>4&&l.it[0].s===l.it[0].s.toUpperCase()&&/[A-ZÁÉÍÓÚÇ]{4}/.test(l.it[0].s)&&!/\d/.test(l.it[0].s)&&Math.abs(l.it[0].x-col.dataX)<8){
+      fecha(); col=null; continue;
+    }
     const esq=l.it.filter(t=>t.x<col.descX-2), resto=l.it.filter(t=>t.x>=col.descX-2);
-    const dt=dataPDF(esq.map(t=>t.s).join(" "));
-    const montantes=resto.filter(t=>ehMontante(t.s)), texto=resto.filter(t=>!ehMontante(t.s)).map(t=>t.s).join(" ");
-    if(dt){
-      fecha();
-      cur={d:dt.d,m:dt.m,a:dt.a,desc:texto,v:null};
-    } else if(cur){
-      const ano=esq.map(t=>t.s).join(" ").match(/^\d{4}$/); if(ano&&!cur.a) cur.a=+ano[0];
-      if(texto&&!/^(p[aá]gina|page|seite)\b/.test(norm(texto))) cur.desc+=(cur.desc?" · ":"")+texto;
-    } else return;
-    montantes.forEach(t=>{
-      const x=t.x+t.w, v=parseVal(t.s.replace("−","-"));
-      const dE=Math.abs(x-col.ent), dS=Math.abs(x-col.sai), dB=col.sal!==null?Math.abs(x-col.sal):1e9;
-      if(dB<dE&&dB<dS) return;                         // coluna do saldo: não é movimento
-      if(cur.v===null) cur.v=dE<dS?Math.abs(v):-Math.abs(v);
+    const tEsq=esq.map(t=>t.s).join(" ").trim().toLowerCase();
+    let m;
+    const dt=dataPDF(tEsq);
+    if(dt&&dt.m){ fecha(); cur={d:dt.d,m:dt.m,a:dt.a,tipo:"",desc:"",v:null}; }
+    else if((m=tEsq.match(/^(\d{1,2})\.?$/))){ fecha(); cur={d:+m[1],m:null,a:null,tipo:"",desc:"",v:null}; }
+    else if(cur&&(m=tEsq.match(/^([a-zçä]{3,4})\.?(\s+(\d{4}))?$/))&&MESES_TXT[m[1].slice(0,3)]!==undefined){ cur.m=MESES_TXT[m[1].slice(0,3)]; if(m[3]) cur.a=+m[3]; }
+    else if(cur&&(m=tEsq.match(/^(\d{4})$/))){ cur.a=+m[1]; }
+    if(!cur) continue;
+    resto.forEach(t=>{
+      if(ehMontante(t.s)){
+        const v=parseVal(t.s.replace("−","-"));
+        // a coluna mais perto, pela margem esquerda ou pela direita (há extratos alinhados de cada maneira)
+        const dist=h=>Math.min(Math.abs(t.x-h.x),Math.abs((t.x+t.w)-(h.x+h.w)));
+        const dE=dist(col.ent), dS=dist(col.sai), dB=col.sal?dist(col.sal):1e9;
+        if(dB<dE&&dB<dS) return;                         // coluna do saldo
+        if(cur.v===null&&v) cur.v=dE<dS?Math.abs(v):-Math.abs(v);
+        return;
+      }
+      if(col.textoX!==null&&t.x<col.textoX-2) cur.tipo+=(cur.tipo?" ":"")+t.s;
+      else cur.desc+=(cur.desc?" · ":"")+t.s;
     });
-  });
+  }
   fecha();
   const z=n=>String(n).padStart(2,"0");
-  return out.map(r=>({d:r.a+"-"+z(r.m)+"-"+z(r.d),desc:r.desc.trim()||"(sem descrição)",v:r.v}));
+  return out.map(r=>({d:r.a+"-"+z(r.m)+"-"+z(r.d),tipo:r.tipo.trim(),desc:(r.desc.trim()||r.tipo.trim()||"(sem descrição)"),v:r.v}));
 }
 function analisarPDF(L){
   const mv=movimentosPDF(L);
@@ -3325,14 +3360,15 @@ function analisarPDF(L){
   const ocor={};
   mv.forEach((r,idx)=>{
     if(!r.v) return;
-    const tipo=norm(r.desc), gasto=r.v<0, val=Math.abs(r.v);
+    const tipo=norm((r.tipo||"")+" "+r.desc), gasto=r.v<0, val=Math.abs(r.v);
     const titulo=/savings plan|plano de poupanca|negociacao|ordem de (compra|venda)|execucao|buy trade|sell trade|\bkauf\b|verkauf|isin|\b[a-z]{2}[0-9a-z]{9}\d\b/.test(tipo);
     const juro=/juros|interest|zinsen/.test(tipo);
+    const transf=/transfer|transferencia|uberweisung/.test(tipo);   // mexer entre contas não é gasto: vem desligado
     const base=r.d+"|"+val.toFixed(2)+"|"+norm(r.desc).slice(0,24);
     ocor[base]=(ocor[base]||0)+1;
     const h=hashMov(r.d,val,r.desc,ocor[base]), dup=(S.imp||[]).indexOf(h)>-1;
-    IMP.linhas.push({i:idx,d:r.d,desc:r.desc,v:val,gasto,cat:titulo?"Investimento":juro?"Juros":gasto?(classifica(r.desc)||"Outros"):"Entrada",
-      dup,on:!dup&&gasto&&!titulo,h,titulo});
+    IMP.linhas.push({i:idx,d:r.d,desc:r.desc,v:val,gasto,cat:titulo?"Investimento":juro?"Juros":transf?"Transferência":gasto?(classifica(r.desc)||"Outros"):"Entrada",
+      dup,on:!dup&&gasto&&!titulo&&!transf,h,titulo});
     IMP.body.push([r.d,r.desc,String(r.v)]);
   });
   IMP.linhas.sort((a,b)=>b.d.localeCompare(a.d));
