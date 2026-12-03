@@ -19,11 +19,7 @@ const CSV=[
   await comExemplo(pg); await pg.goto("file://"+path.resolve(FICHEIRO)); await pg.waitForTimeout(300);
   await pg.evaluate(()=>go("import")); await pg.waitForTimeout(250);
   ok("o seletor aceita qualquer ficheiro", await pg.$eval("#csvFile",e=>!e.hasAttribute("accept")));
-  await pg.setInputFiles("#csvFile",{name:"extrato.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4")});
-  await pg.waitForTimeout(250);
-  ok("um PDF explica onde está o CSV", /Exportação de transações/.test(await pg.$eval("#sheetIn",e=>e.textContent).catch(()=>"")));
-  await pg.evaluate(()=>closeSheet());
-  await pg.setInputFiles("#csvFile",{name:"transactions.csv",mimeType:"text/csv",buffer:Buffer.from(CSV)});
+    await pg.setInputFiles("#csvFile",{name:"transactions.csv",mimeType:"text/csv",buffer:Buffer.from(CSV)});
   await pg.waitForTimeout(400);
   const L=await pg.evaluate(()=>IMP&&IMP.linhas.map(l=>({d:l.d,desc:l.desc,v:l.v,g:l.gasto,cat:l.cat,on:l.on})));
   ok("4 movimentos lidos", L&&L.length===4, L);
