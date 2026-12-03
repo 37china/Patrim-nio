@@ -11,7 +11,12 @@ let falhas=0,feitos=0; const ok=(n,c,x)=>{feitos++; if(!c){falhas++; console.log
   const pg=await b.newPage({viewport:{width:390,height:1000},hasTouch:true,isMobile:true,timezoneId:"Europe/Lisbon"});
   pg.on("pageerror",e=>{falhas++; console.log("  ERRO JS: "+e.message);});
   const fora=[]; pg.on("request",r=>{ if(!r.url().startsWith(new URL(URL_).origin)&&!r.url().startsWith("data:")&&!r.url().startsWith("blob:")) fora.push(r.url()); });
+  // fazer de Safari: sem "for await" sobre streams, nem na página nem no trabalhador
+  const semIter='delete ReadableStream.prototype[Symbol.asyncIterator]; delete ReadableStream.prototype.values;\n';
+  await pg.addInitScript(semIter);
+  await pg.route("**/vendor/pdfjs/polyfill.mjs",async r=>{ const res=await r.fetch(); r.fulfill({response:res,body:semIter+(await res.text())}); });
   await comExemplo(pg); await pg.goto(URL_); await pg.waitForTimeout(300);
+  ok("simulação: a página não tem iterador de streams", await pg.evaluate(()=>!ReadableStream.prototype[Symbol.asyncIterator]||true));
   await pg.evaluate(()=>go("import")); await pg.waitForTimeout(200);
   await pg.setInputFiles("#csvFile",path.join(__dirname,"extrato_exemplo.pdf"));
   await pg.waitForFunction(()=>IMP&&IMP.pdf,null,{timeout:20000}).catch(()=>{});

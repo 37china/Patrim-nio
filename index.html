@@ -479,7 +479,7 @@ input:focus,select:focus{outline:none;border-color:var(--ac2)}
 <script>
 "use strict";
 const K="mesada.v1";
-const BUILD="03/12 15:29";
+const BUILD="03/12 15:31";
 const DEF={
  v:1, rendimento:0,
  fixas:[],
@@ -3243,9 +3243,10 @@ function analisar(txt){
    O pdf.js vem com a app (vendor/pdfjs), do mesmo sítio: não há chamadas a outros servidores.
    Só se carrega quando se escolhe um PDF. */
 async function lerPDF(buf,carregado){
+  await import("./vendor/pdfjs/polyfill.mjs");               // Safari: "for await" sobre streams
   const pdfjs=await import("./vendor/pdfjs/pdf.min.mjs");
   if(carregado) carregado();
-  pdfjs.GlobalWorkerOptions.workerSrc=new URL("./vendor/pdfjs/pdf.worker.min.mjs",location.href).href;
+  pdfjs.GlobalWorkerOptions.workerSrc=new URL("./vendor/pdfjs/worker.mjs",location.href).href;
   const doc=await pdfjs.getDocument({data:new Uint8Array(buf),isEvalSupported:false,disableFontFace:true,useSystemFonts:false}).promise;
   const linhas=[];
   for(let n=1;n<=doc.numPages;n++){
