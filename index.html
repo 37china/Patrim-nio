@@ -479,7 +479,7 @@ input:focus,select:focus{outline:none;border-color:var(--ac2)}
 <script>
 "use strict";
 const K="mesada.v1";
-const BUILD="17/11 17:49";
+const BUILD="03/12 14:18";
 const DEF={
  v:1, rendimento:0,
  fixas:[],
@@ -2375,14 +2375,18 @@ function sheetAtivo(id,tipoNovo){
     +'<label class="f"><span>Onde aparece</span><select id="aSec">'
     +'<option value="0"'+(c.secundaria?"":" selected")+'>Em destaque, com o resto</option>'
     +'<option value="1"'+(c.secundaria?" selected":"")+'>À parte, em Longo prazo</option></select></label>';
+  // o teclado numérico do iPhone não tem sinal de menos: cada movimento tem um botão + / − para entrar ou sair
+  const sinal=(i,neg)=>'<button type="button" class="sinal" data-ss="'+i+'" data-neg="'+(neg?1:0)+'" aria-label="'+(neg?"Sai dinheiro":"Entra dinheiro")+'" '
+    +'style="width:40px;flex:0 0 40px;height:44px;border-radius:12px;background:var(--bg3);font-size:20px;font-weight:600;color:var(--'+(neg?"bad":"ac")+')">'+(neg?"\u2212":"+")+'</button>';
   const blocoSubs=(rotulo,botao)=>
-    '<div class="inline" style="margin-bottom:5px"><span class="meta" style="max-width:92px;width:92px">€</span>'
+    '<div class="inline" style="margin-bottom:5px"><span style="width:40px;flex:0 0 40px"></span><span class="meta" style="max-width:92px;width:92px">€</span>'
     +'<span class="meta" style="flex:1">Data</span><span style="width:40px"></span></div>'
     +'<div id="aSubs">'
     +c.subs.map((x,i)=>
       (i===1&&rotulo?'<div class="meta" style="margin:12px 0 7px">'+rotulo+'</div>':'')
       +'<div class="inline" style="margin-bottom:8px">'
-      +'<input type="number" inputmode="decimal" value="'+(x.valor||0)+'" data-sv="'+i+'" placeholder="€" style="max-width:92px">'
+      +(i===0?'<span style="width:40px;flex:0 0 40px"></span>':sinal(i,(+x.valor||0)<0))
+      +'<input type="number" inputmode="decimal" min="0" value="'+Math.abs(+x.valor||0)+'" data-sv="'+i+'" placeholder="€" style="max-width:92px">'
       +'<input type="date" value="'+(x.data||"")+'" data-sd="'+i+'">'
       +(i===0&&t!=="aforro"?'<span style="width:40px"></span>':'<button class="x" data-sx="'+i+'">×</button>')+'</div>').join("")
     +'</div><button class="btn sec" id="aSubAdd">'+botao+'</button>';
@@ -2402,7 +2406,11 @@ function sheetAtivo(id,tipoNovo){
     if(g("aInv")) c.investido=+g("aInv").value||0;
     if(g("aD")) c.data=g("aD").value||null;
     if(g("aSubs")){
-      g("aSubs").querySelectorAll("[data-sv]").forEach(el=>{ c.subs[+el.dataset.sv].valor=+el.value||0; });
+      g("aSubs").querySelectorAll("[data-sv]").forEach(el=>{
+        const i=+el.dataset.sv, b=g("aSubs").querySelector('[data-ss="'+i+'"]');
+        const v=Math.abs(+String(el.value).replace(",",".")||0);
+        c.subs[i].valor=b&&b.dataset.neg==="1"?-v:v;
+      });
       g("aSubs").querySelectorAll("[data-sd]").forEach(el=>{ c.subs[+el.dataset.sd].data=el.value||null; });
     }
     if(g("cTaxas")){
@@ -2461,7 +2469,7 @@ function sheetAtivo(id,tipoNovo){
       h+=SEC("Saldo")
         +'<label class="f" style="margin-bottom:2px"><span>Ponto de partida</span></label>'
         +'<p class="meta" style="margin:0 0 9px">O saldo que a conta tinha nessa data, já com o juro que até aí recebeste. A app conta o juro a partir daí: se puseres o saldo de hoje com uma data antiga, fica a somar juro duas vezes.</p>'
-        +blocoSubs("Entradas e levantamentos depois disso · valor negativo para retirar","+ Movimento")
+        +blocoSubs("Entradas e levantamentos depois disso · + entra, − sai (toca para trocar)","+ Movimento")
         +SEC("Taxa de juro")+blocoTaxas(c,"TANB (% ao ano)")
         +SEC("Como entra o juro")
         +'<label class="f"><span>Pagamento de juros</span><select id="aF">'
@@ -2589,6 +2597,10 @@ function sheetAtivo(id,tipoNovo){
     if(E("aSubs")){
       E("aSubAdd").onclick=redesenha(()=>c.subs.push({id:"s"+Date.now()+Math.random().toString(36).slice(2,5),valor:0,data:hoje}));
       E("aSubs").querySelectorAll("[data-sv],[data-sd]").forEach(el=>{ el.oninput=resumo; el.onchange=resumo; });
+      E("aSubs").querySelectorAll("[data-ss]").forEach(b=>b.onclick=()=>{
+        const neg=b.dataset.neg!=="1"; b.dataset.neg=neg?"1":"0"; b.textContent=neg?"\u2212":"+";
+        b.style.color="var(--"+(neg?"bad":"ac")+")"; b.setAttribute("aria-label",neg?"Sai dinheiro":"Entra dinheiro"); resumo();
+      });
       E("aSubs").querySelectorAll("[data-sx]").forEach(el=>el.onclick=redesenha(()=>c.subs.splice(+el.dataset.sx,1)));
     }
     if(E("cTaxaAdd")){

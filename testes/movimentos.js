@@ -1,0 +1,30 @@
+// Levantamentos no telemóvel: o teclado do iPhone não tem "−", por isso há um botão + / −.
+const path=require("path");
+const {chromium}=require(process.env.PLAYWRIGHT||'/home/claude/.npm-global/lib/node_modules/@playwright/mcp/node_modules/playwright/index.js');
+const {comExemplo}=require("./exemplo.js");
+const FICHEIRO=process.argv[2]||path.join(__dirname,"..","index.html");
+let falhas=0,feitos=0; const ok=(n,c,x)=>{feitos++; if(!c){falhas++; console.log("  FALHA  "+n+(x!==undefined?"  -> "+JSON.stringify(x):""));}};
+(async()=>{
+  const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']});
+  const pg=await b.newPage({viewport:{width:390,height:900},hasTouch:true,isMobile:true,timezoneId:"Europe/Lisbon"});
+  pg.on("pageerror",e=>{falhas++; console.log("  ERRO JS: "+e.message);});
+  await comExemplo(pg); await pg.goto("file://"+path.resolve(FICHEIRO)); await pg.waitForTimeout(300);
+  await pg.evaluate(()=>{ const c=conta("tr"); c.subs=[{id:"a",valor:1000,data:"2026-11-01"}]; c.taxas=[{data:"2026-11-01",v:0}]; save(); go("patrim"); sheetAtivo("tr"); });
+  await pg.waitForTimeout(300);
+  ok("o ponto de partida não tem botão de sinal", !(await pg.$('[data-ss="0"]')));
+  await pg.tap("#aSubAdd"); await pg.waitForTimeout(250);
+  ok("movimento novo começa como entrada (+)", await pg.$eval('[data-ss="1"]',e=>e.textContent==="+"&&e.dataset.neg==="0"));
+  await pg.fill('[data-sv="1"]',"150"); await pg.fill('[data-sd="1"]',"2026-11-20");
+  await pg.tap('[data-ss="1"]'); await pg.waitForTimeout(100);
+  ok("tocar troca para saída (−)", await pg.$eval('[data-ss="1"]',e=>e.textContent==="−"));
+  await pg.tap("#aSubAdd"); await pg.waitForTimeout(250);
+  ok("o sinal sobrevive a acrescentar outro movimento", await pg.$eval('[data-ss="1"]',e=>e.dataset.neg==="1") && await pg.$eval('[data-sv="1"]',e=>e.value)==="150");
+  await pg.fill('[data-sv="2"]',"40"); await pg.fill('[data-sd="2"]',"2026-11-25");
+  await pg.tap("#aOk"); await pg.waitForTimeout(300);
+  const r=await pg.evaluate(()=>({subs:conta("tr").subs.map(x=>x.valor),v:estado(conta("tr"),new Date("2026-12-01T12:00:00")).valor}));
+  ok("grava −150 e +40: saldo 890", r.subs.join()==="1000,-150,40" && Math.abs(r.v-890)<0.001, r);
+  await pg.evaluate(()=>sheetAtivo("tr")); await pg.waitForTimeout(300);
+  ok("ao reabrir mostra − e 150", await pg.$eval('[data-ss="1"]',e=>e.textContent==="−") && await pg.$eval('[data-sv="1"]',e=>e.value)==="150");
+  await b.close();
+  console.log(falhas?"MOVIMENTOS: "+falhas+" FALHAS":"MOVIMENTOS: "+feitos+" verificações certas"); process.exit(falhas?1:0);
+})();
