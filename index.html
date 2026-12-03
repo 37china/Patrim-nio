@@ -479,7 +479,7 @@ input:focus,select:focus{outline:none;border-color:var(--ac2)}
 <script>
 "use strict";
 const K="mesada.v1";
-const BUILD="03/12 15:43";
+const BUILD="03/12 15:59";
 const DEF={
  v:1, rendimento:0,
  fixas:[],
@@ -3340,7 +3340,7 @@ function movimentosPDF(L){
         // a coluna mais perto, pela margem esquerda ou pela direita (há extratos alinhados de cada maneira)
         const dist=h=>Math.min(Math.abs(t.x-h.x),Math.abs((t.x+t.w)-(h.x+h.w)));
         const dE=dist(col.ent), dS=dist(col.sai), dB=col.sal?dist(col.sal):1e9;
-        if(dB<dE&&dB<dS) return;                         // coluna do saldo
+        if(dB<dE&&dB<dS){ if(!isNaN(v)) cur.saldo=v; return; }   // coluna do saldo: guarda-se para acertar a conta
         if(cur.v===null&&v) cur.v=dE<dS?Math.abs(v):-Math.abs(v);
         return;
       }
@@ -3350,7 +3350,7 @@ function movimentosPDF(L){
   }
   fecha();
   const z=n=>String(n).padStart(2,"0");
-  return out.map(r=>({d:r.a+"-"+z(r.m)+"-"+z(r.d),tipo:r.tipo.trim(),desc:(r.desc.trim()||r.tipo.trim()||"(sem descrição)"),v:r.v}));
+  return out.map(r=>({d:r.a+"-"+z(r.m)+"-"+z(r.d),tipo:r.tipo.trim(),desc:(r.desc.trim()||r.tipo.trim()||"(sem descrição)"),v:r.v,saldo:r.saldo}));
 }
 function analisarPDF(L){
   const mv=movimentosPDF(L);
@@ -3372,7 +3372,88 @@ function analisarPDF(L){
     IMP.body.push([r.d,r.desc,String(r.v)]);
   });
   IMP.linhas.sort((a,b)=>b.d.localeCompare(a.d));
+  // saldo no fim do extrato: o da última linha do dia mais recente (a tabela vem por ordem)
+  let fim=null; mv.forEach(r=>{ if(r.saldo!=null&&!isNaN(r.saldo)&&(!fim||r.d>=fim.d)) fim={d:r.d,v:r.saldo}; });
+  IMP.saldoFinal=fim;
+  // de que banco é o extrato, e que conta da app é essa
+  const texto=L.slice(0,60).map(l=>l.txt).join(" ");
+  const b=BANCOS.find(x=>x.re.test(texto));
+  IMP.banco=b?b.n:null;
+  IMP.conta=fim?contaDoBanco(b):"";
+  // compras de planos periódicos que o extrato confirma (valor, data e quantidade)
+  IMP.planos=comprasDoExtrato(mv);
   rImport();
+}
+const BANCOS=[
+  {n:"Trade Republic",re:/trade republic/i,conta:/trade ?republic|^tr\b/i,juro:true},
+  {n:"Trading 212",re:/trading ?212/i,conta:/trading ?212|t212/i,juro:true},
+  {n:"CGD",re:/caixa geral|\bcgd\b/i,conta:/cgd|caixa/i},
+  {n:"Revolut",re:/revolut/i,conta:/revolut/i},
+  {n:"Millennium",re:/millennium|\bbcp\b/i,conta:/millennium|bcp/i},
+  {n:"Santander",re:/santander/i,conta:/santander/i},
+  {n:"Novo Banco",re:/novo ?banco/i,conta:/novo ?banco/i},
+  {n:"ActivoBank",re:/activo ?bank/i,conta:/activo/i},
+  {n:"Moey",re:/\bmoey\b/i,conta:/moey/i},
+  {n:"Banco CTT",re:/banco ctt/i,conta:/ctt/i},
+  {n:"BPI",re:/\bbpi\b/i,conta:/bpi/i},
+  {n:"Crédito Agrícola",re:/cr[eé]dito agr[ií]cola/i,conta:/agr[ií]cola|\bca\b/i}
+];
+function contaDoBanco(b){
+  if(!b) return "";
+  const cs=S.contas.filter(c=>(c.tipo==="ordem"||c.tipo==="remunerada")&&b.conta.test(c.n));
+  const c=(b.juro&&cs.find(c=>c.tipo==="remunerada"))||cs[0];
+  return c?c.id:"";
+}
+// cada compra de títulos do extrato que bate com uma compra por preencher de um plano
+// (mesmo valor, até 4 dias de diferença) preenche-a, com a quantidade se o extrato a tiver
+function comprasDoExtrato(mv){
+  const out=[], usadas=new Set();
+  mv.forEach(r=>{
+    if(!(r.v<0)) return;
+    const t=norm((r.tipo||"")+" "+r.desc);
+    if(!/savings plan|plano|negocia|execu|compra|buy|kauf/.test(t)) return;
+    const q=(r.desc.match(/(?:quantity|quantidade|qtd\.?|st[uü]ck)\s*:?\s*([\d.,]+)/i)||[])[1];
+    const un=q?parseFloat(q.replace(/\.(?=.*[.,])/g,"").replace(",",".")):NaN;
+    const val=Math.abs(r.v);
+    S.contas.forEach(c=>{ if(c.tipo!=="investimento") return;
+      (c.posicoes||[]).forEach(x=>{ if(!x.plano) return;
+        posEf(x).compras.forEach(k=>{
+          const chave=c.id+"|"+x.id+"|"+k.d;
+          if(k.feito||usadas.has(chave)) return;
+          const dias=Math.abs((new Date(k.d)-new Date(r.d))/864e5);
+          if(dias>4) return;
+          const eur=x.plano.modo==="un"?null:+x.plano.qtd;
+          if(eur!==null&&Math.abs(eur+(+x.plano.comissao||0)-val)>0.011&&Math.abs(eur-val)>0.011) return;
+          if(x.plano.modo==="un"&&!(un>0&&Math.abs(un-x.plano.qtd)<1e-6)) return;
+          const unidades=x.plano.modo==="un"?+x.plano.qtd:(un>0?un:null);
+          if(!unidades) return;                       // sem quantidade não se adivinha: fica a caixa
+          usadas.add(chave);
+          out.push({c:c.id,x:x.id,d:k.d,eur:x.plano.modo==="un"?val-(+x.plano.comissao||0):eur,un:unidades,n:x.n});
+        });
+      });
+    });
+  });
+  return out;
+}
+/* acertar o saldo de uma conta pelo saldo do extrato, sem apagar o histórico:
+   conta à ordem — passa a ter esse saldo nessa data;
+   conta com juros — entra um movimento de acerto nessa data, com a diferença */
+function acertoConta(c,fim){
+  if(!c||!fim) return null;
+  if(c.tipo==="ordem"){
+    if(c.data&&c.data>fim.d) return {mais:true};
+    return {antes:+c.saldo||0, diff:Math.round((fim.v-(+c.saldo||0))*100)/100};
+  }
+  const subs=c.subs||[], ini=subs.reduce((m,q)=>!m||String(q.data)<m?String(q.data):m,"");
+  if(ini&&ini>fim.d) return {mais:true};
+  const antes=estado(c,new Date(fim.d+"T23:59:59")).valor||0;
+  return {antes, diff:Math.round((fim.v-antes)*100)/100};
+}
+function aplicaAcerto(c,fim){
+  const a=acertoConta(c,fim); if(!a||a.mais) return null;
+  if(c.tipo==="ordem"){ c.saldo=fim.v; c.data=fim.d; return a; }
+  if(Math.abs(a.diff)>=0.01){ c.subs=c.subs||[]; c.subs.push({id:"ac"+Date.now(),valor:a.diff,data:fim.d,acerto:true}); }
+  return a;
 }
 function ehTR(h){ const H=h.map(x=>norm(x)); return H.includes("transaction_id")&&H.includes("account_type")&&H.includes("amount"); }
 function analisarTR(rows){
@@ -3515,9 +3596,28 @@ function rImport(){
   E("impCard").innerHTML='<div class="card"><h3>Importar</h3>'
     +'<label class="f"><span>Descontar de</span><select id="impPote">'
       +potesVivos().map(p=>'<option value="'+p.id+'"'+(p.id===IMP.pote?" selected":"")+'>'+esc(p.n)+'</option>').join("")+'</select></label>'
-    +'<button class="btn" id="impDo"'+(sel.length?"":" disabled")+'>Importar '+sel.length+' movimento'+(sel.length===1?"":"s")+'</button>'
+    +(IMP.saldoFinal?'<div class="sec" style="margin-top:6px">Atualizar a conta</div>'
+      +(IMP.banco?'<p class="meta" style="margin:0 0 8px">Extrato da '+esc(IMP.banco)+(IMP.conta?"":", mas não encontrei uma conta com esse nome: escolhe-a aqui.")+'</p>':'')
+      +'<label class="f"><span>Conta deste extrato</span><select id="impConta"><option value="">Não mexer em nenhuma conta</option>'
+      +S.contas.filter(c=>c.tipo==="ordem"||c.tipo==="remunerada").map(c=>'<option value="'+c.id+'"'+(c.id===IMP.conta?" selected":"")+'>'+esc(c.n)+'</option>').join("")+'</select></label>'
+      +'<div id="impAcerto" class="meta" style="margin:-4px 0 12px"></div>':'')
+    +(IMP.planos&&IMP.planos.length?'<p class="meta" style="margin:0 0 12px">Também preenche '+IMP.planos.length+(IMP.planos.length===1?" compra":" compras")+' de planos periódicos: '
+      +IMP.planos.map(q=>esc(q.n)+" a "+fmtData(q.d)).join(", ")+'.</p>':'')
+    +'<button class="btn" id="impDo"></button>'
     +'<button class="btn sec" id="impCancel">Descartar ficheiro</button></div>';
   E("impPote").onchange=e=>{IMP.pote=e.target.value;};
+  const pinta=()=>{
+    const c=IMP.saldoFinal&&IMP.conta?conta(IMP.conta):null, a=c?acertoConta(c,IMP.saldoFinal):null;
+    if(E("impAcerto")) E("impAcerto").innerHTML=!IMP.saldoFinal?"":!c?"O saldo das contas fica como está.":
+      a.mais?"O saldo registado nesta conta é mais recente do que o extrato: não se mexe.":
+      "Saldo no extrato a "+fmtData(IMP.saldoFinal.d)+": <b class=\"tnum\">"+fmt(IMP.saldoFinal.v)+"</b>. Na app nessa data: "+fmt(a.antes)+"."
+        +(Math.abs(a.diff)<0.01?" Já bate certo.":" A conta passa a ter o saldo do extrato ("+(a.diff>0?"+":"−")+fmt(Math.abs(a.diff))+").");
+    const acerta=!!(c&&a&&!a.mais&&(Math.abs(a.diff)>=0.01||c.tipo==="ordem"))||!!(IMP.planos&&IMP.planos.length);
+    E("impDo").disabled=!sel.length&&!acerta;
+    E("impDo").textContent=(sel.length?"Importar "+sel.length+" movimento"+(sel.length===1?"":"s"):"")+(acerta?(sel.length?" e acertar a conta":"Acertar a conta"):"")||"Nada para importar";
+  };
+  if(E("impConta")) E("impConta").onchange=e=>{ IMP.conta=e.target.value; pinta(); };
+  pinta();
   E("impCancel").onclick=()=>{IMP=null;E("csvPaste").value="";rImport();};
   E("impDo").onclick=()=>{
     const p=pote(IMP.pote); let n=0, delta=0;
@@ -3527,10 +3627,15 @@ function rImport(){
       delta+=v; n++;
       S.imp=S.imp||[]; S.imp.push(l.h);
     });
+    S.imp=S.imp||[];
     if(S.imp.length>3000) S.imp=S.imp.slice(-3000);
     p.saldo=Math.round((p.saldo-delta)*100)/100;
+    // primeiro as compras dos planos (mexem no saldo calculado da conta de onde sai o dinheiro), depois o acerto
+    (IMP.planos||[]).forEach(q=>{ const cc=conta(q.c), x=cc&&(cc.posicoes||[]).find(y=>y.id===q.x);
+      if(x){ x.compras=x.compras||{}; x.compras[q.d]={eur:Math.round(q.eur*100)/100,un:q.un}; } });
+    const c=IMP.saldoFinal&&IMP.conta?conta(IMP.conta):null, a=c?aplicaAcerto(c,IMP.saldoFinal):null;
     save(); IMP=null; E("csvPaste").value="";
-    toast(n+" importados · "+p.n+": "+fmt(p.saldo));
+    toast((n?n+" importados":"")+(a?(n?" · ":"")+c.n+" acertada":"")||"Feito");
     go("mes");
   };
 }
