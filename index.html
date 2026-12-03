@@ -479,7 +479,7 @@ input:focus,select:focus{outline:none;border-color:var(--ac2)}
 <script>
 "use strict";
 const K="mesada.v1";
-const BUILD="03/12 15:23";
+const BUILD="03/12 15:29";
 const DEF={
  v:1, rendimento:0,
  fixas:[],
@@ -3242,8 +3242,9 @@ function analisar(txt){
 /* ---------- PDF ----------
    O pdf.js vem com a app (vendor/pdfjs), do mesmo sítio: não há chamadas a outros servidores.
    Só se carrega quando se escolhe um PDF. */
-async function lerPDF(buf){
+async function lerPDF(buf,carregado){
   const pdfjs=await import("./vendor/pdfjs/pdf.min.mjs");
+  if(carregado) carregado();
   pdfjs.GlobalWorkerOptions.workerSrc=new URL("./vendor/pdfjs/pdf.worker.min.mjs",location.href).href;
   const doc=await pdfjs.getDocument({data:new Uint8Array(buf),isEvalSupported:false,disableFontFace:true,useSystemFonts:false}).promise;
   const linhas=[];
@@ -3398,10 +3399,23 @@ function rImport(){
     const f=e.target.files[0]; if(!f)return;
     if(/\.pdf$/i.test(f.name)||f.type==="application/pdf"){
       E("csvFile").value=""; toast("A ler o PDF…");
-      f.arrayBuffer().then(lerPDF).then(analisarPDF).catch(e=>{
+      let fase="a abrir o ficheiro", LIDO=null;
+      f.arrayBuffer().then(b=>{ fase="a carregar o leitor de PDF"; return lerPDF(b,()=>{ fase="a ler o texto do PDF"; }); })
+       .then(L=>{ LIDO=L; fase="a procurar a tabela de movimentos"; analisarPDF(L); })
+       .catch(e=>{
         console.log(e);
-        openSheet('<h2>Não consegui ler este PDF</h2><p class="note">A leitura de PDF funciona com o extrato de conta da Trade Republic e com extratos parecidos (uma tabela com data, descrição e colunas de entrada e saída). Se o teu não entrou, diz-me o que aparece e eu ajusto.</p><button class="btn" id="pdfOk">Percebi</button>');
+        const n=LIDO?LIDO.length:0, pags=LIDO&&LIDO.length?LIDO[LIDO.length-1].p:0;
+        openSheet('<h2>Não consegui ler este PDF</h2>'
+          +'<p class="note">Parou '+fase+'.'+(LIDO?' Li '+pags+(pags===1?' página':' páginas')+' e '+n+' linhas de texto, mas não encontrei a tabela com data, entrada e saída.':'')+'</p>'
+          +'<p class="meta" style="margin:0 0 12px">Erro: '+esc(String(e&&e.message||e).slice(0,160))+'</p>'
+          +(LIDO&&n?'<button class="btn sec" id="pdfTxt">Ver o texto que li</button><pre id="pdfPre" class="hide" style="white-space:pre-wrap;font-size:11px;line-height:1.35;max-height:46vh;overflow:auto;background:var(--bg3);padding:10px;border-radius:10px;color:var(--tx2)"></pre>':'')
+          +'<button class="btn" id="pdfOk">Fechar</button>');
         E("pdfOk").onclick=closeSheet;
+        if(E("pdfTxt")) E("pdfTxt").onclick=()=>{
+          // só no ecrã deste telemóvel; nada sai daqui
+          E("pdfPre").textContent=LIDO.slice(0,80).map(l=>"p"+l.p+" | "+l.it.map(t=>Math.round(t.x)+":"+t.s).join("  ")).join("\n");
+          E("pdfPre").classList.remove("hide"); E("pdfTxt").remove();
+        };
       });
       return;
     }
