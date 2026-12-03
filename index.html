@@ -388,7 +388,7 @@ input:focus,select:focus{outline:none;border-color:var(--ac2)}
     <div class="card">
       <h3>Carregar extrato</h3>
       <button class="btn sec" id="csvPick">Escolher ficheiro CSV</button>
-      <input type="file" id="csvFile" accept=".csv,.txt,text/csv,text/plain" class="hide">
+      <input type="file" id="csvFile" class="hide">
       <label class="f" style="margin-top:14px"><span>Ou cola o texto do extrato</span>
         <textarea id="csvPaste" rows="4" placeholder="Cola aqui e toca em Analisar"></textarea></label>
       <button class="btn sec" id="csvGo">Analisar</button>
@@ -479,7 +479,7 @@ input:focus,select:focus{outline:none;border-color:var(--ac2)}
 <script>
 "use strict";
 const K="mesada.v1";
-const BUILD="03/12 14:18";
+const BUILD="03/12 15:16";
 const DEF={
  v:1, rendimento:0,
  fixas:[],
@@ -3217,6 +3217,7 @@ function hashMov(d,v,desc,n){return d+"|"+v.toFixed(2)+"|"+norm(desc).slice(0,24
 
 function analisar(txt){
   const rows=parseCSV(txt);
+  if(rows.length>=2&&ehTR(rows[0])){ analisarTR(rows); return; }
   if(rows.length<2){ toast("Não encontrei linhas de dados"); IMP=null; rImport(); return; }
   let hi=0;
   for(let i=0;i<Math.min(rows.length,12);i++){
@@ -3234,7 +3235,44 @@ function analisar(txt){
   construir();
   rImport();
 }
+/* Trade Republic, "Exportação de transações" (desde abril de 2026): uma linha por movimento,
+   com datetime, date, account_type, category, type, asset_class, name, symbol, shares, price,
+   amount, fee, tax, …, description, transaction_id, counterparty_name, …
+   Compras e vendas de títulos não são gastos: entram desligadas. */
+function ehTR(h){ const H=h.map(x=>norm(x)); return H.includes("transaction_id")&&H.includes("account_type")&&H.includes("amount"); }
+function analisarTR(rows){
+  const H=rows[0].map(x=>norm(x)), ix=n=>H.indexOf(n);
+  const I={d:ix("date"),dt:ix("datetime"),cat:ix("category"),t:ix("type"),ac:ix("asset_class"),nm:ix("name"),sy:ix("symbol"),
+           sh:ix("shares"),am:ix("amount"),fee:ix("fee"),tax:ix("tax"),ds:ix("description"),cp:ix("counterparty_name"),id:ix("transaction_id")};
+  const g=(r,k)=>I[k]>-1?String(r[I[k]]??"").trim():"";
+  const corpo=rows.slice(1).filter(r=>r.length>3);
+  IMP={hdr:["Data","Descrição","Valor"], body:[], cols:{data:0,desc:1,valor:2,deb:-1,cred:-1}, linhas:[],
+       pote:(pote(S.heroPote)?S.heroPote:(S.potes[0]||{}).id), entradas:false, tr:true};
+  const ocor={};
+  corpo.forEach((r,idx)=>{
+    const d=parseData(g(r,"d")||g(r,"dt").slice(0,10));
+    let v=parseVal(g(r,"am")); if(!d||isNaN(v)||v===0) return;
+    const fee=parseVal(g(r,"fee")), tax=parseVal(g(r,"tax"));
+    const titulo=!!(g(r,"sy")||g(r,"ac")||(parseVal(g(r,"sh"))||0)!==0);
+    const desc=g(r,"cp")||g(r,"ds")||g(r,"nm")||g(r,"t")||"(sem descrição)";
+    const gasto=v<0, val=Math.abs(v);
+    const tipo=(g(r,"t")+" "+g(r,"cat")).toLowerCase();
+    const juro=/interest|juro/.test(tipo);
+    const base=d+"|"+val.toFixed(2)+"|"+norm(desc).slice(0,24);
+    ocor[base]=(ocor[base]||0)+1;
+    const h=g(r,"id")?"tr:"+g(r,"id"):hashMov(d,val,desc,ocor[base]);
+    const dup=(S.imp||[]).indexOf(h)>-1;
+    IMP.linhas.push({i:idx,d,desc:desc+(titulo&&g(r,"nm")&&desc!==g(r,"nm")?" · "+g(r,"nm"):""),v:val,gasto,
+      cat:titulo?"Investimento":juro?"Juros":gasto?(classifica(desc)||"Outros"):"Entrada",
+      dup, on:!dup&&gasto&&!titulo, h, titulo});
+    IMP.body.push([d,desc,String(v)]);
+  });
+  IMP.linhas.sort((a,b)=>b.d.localeCompare(a.d));
+  if(!IMP.linhas.length) toast("O ficheiro da Trade Republic não tem movimentos");
+  rImport();
+}
 function construir(){
+  if(IMP&&IMP.tr) return;          // a exportação da TR já vem montada por analisarTR
   if(!IMP)return;
   const c=IMP.cols, ocor={};
   IMP.linhas=[];
@@ -3264,6 +3302,16 @@ function rImport(){
   E("csvPick").onclick=()=>E("csvFile").click();
   E("csvFile").onchange=e=>{
     const f=e.target.files[0]; if(!f)return;
+    if(/\.pdf$/i.test(f.name)||f.type==="application/pdf"){
+      E("csvFile").value="";
+      openSheet('<h2>Isto é um PDF</h2>'
+        +'<p class="note">A app lê extratos em CSV, não em PDF. O extrato mensal da Trade Republic é um PDF; o ficheiro certo é a exportação de transações.</p>'
+        +'<p class="note"><b>Na app da Trade Republic:</b> Perfil › Extratos de conta › Exportação de transações. Escolhe as datas, guarda o ficheiro CSV e importa-o aqui.</p>'
+        +'<p class="note">Noutros bancos, procura "Exportar movimentos" em CSV ou Excel (CSV).</p>'
+        +'<button class="btn" id="pdfOk">Percebi</button>');
+      E("pdfOk").onclick=closeSheet; return;
+    }
+    if(/\.(xlsx?|numbers|ods)$/i.test(f.name)){ E("csvFile").value=""; toast("Guarda a folha como CSV e importa esse ficheiro"); return; }
     const rd=new FileReader();
     rd.onload=()=>{ analisar(String(rd.result||"")); E("csvFile").value=""; };
     rd.onerror=()=>toast("Não consegui ler o ficheiro");
@@ -3277,6 +3325,8 @@ function rImport(){
   rRegras();
   if(!IMP){ E("mapCard").innerHTML=""; E("prevCard").innerHTML=""; E("impCard").innerHTML=""; return; }
 
+  if(IMP.tr) E("mapCard").innerHTML='<div class="card"><h3>Trade Republic</h3><p class="meta">Exportação de transações reconhecida. Pagamentos com cartão e transferências enviadas entram como gastos; compras de títulos, juros e dinheiro recebido vêm desligados.</p></div>';
+  else {
   const opts=i=>IMP.hdr.map((h,j)=>'<option value="'+j+'"'+(j===i?" selected":"")+'>'+esc(h||("coluna "+(j+1)))+'</option>').join("");
   E("mapCard").innerHTML='<div class="card"><h3>Colunas detetadas</h3>'
     +'<label class="f"><span>Data</span><select data-col="data"><option value="-1">—</option>'+opts(IMP.cols.data)+'</select></label>'
@@ -3288,6 +3338,7 @@ function rImport(){
     +'</div>';
   E("mapCard").querySelectorAll("[data-col]").forEach(sel=>sel.onchange=()=>{
     IMP.cols[sel.dataset.col]=+sel.value; construir(); rImport();});
+  }
 
   const L=IMP.linhas, sel=L.filter(l=>l.on), dups=L.filter(l=>l.dup).length;
   const tot=sel.filter(l=>l.gasto).reduce((a,l)=>a+l.v,0);
