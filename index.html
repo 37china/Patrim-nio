@@ -479,7 +479,7 @@ input:focus,select:focus{outline:none;border-color:var(--ac2)}
 <script>
 "use strict";
 const K="mesada.v1";
-const BUILD="03/12 15:35";
+const BUILD="03/12 15:37";
 const DEF={
  v:1, rendimento:0,
  fixas:[],
@@ -3409,7 +3409,7 @@ function rImport(){
        .catch(e=>{
         console.log(e);
         const n=LIDO?LIDO.length:0, pags=LIDO&&LIDO.length?LIDO[LIDO.length-1].p:0;
-        openSheet('<h2>Não consegui ler este PDF</h2>'
+        openSheet('<h2>Não consegui ler este PDF</h2><p class="meta" style="margin:-6px 0 10px">Versão '+BUILD+'</p>'
           +'<p class="note">Parou '+fase+'.'+(LIDO?' Li '+pags+(pags===1?' página':' páginas')+' e '+n+' linhas de texto, mas não encontrei a tabela com data, entrada e saída.':'')+'</p>'
           +'<p class="meta" style="margin:0 0 12px">Erro: '+esc(String(e&&e.message||e).slice(0,160))+'</p>'
           +(LIDO&&n?'<button class="btn sec" id="pdfTxt">Ver o texto que li</button><pre id="pdfPre" class="hide" style="white-space:pre-wrap;font-size:11px;line-height:1.35;max-height:46vh;overflow:auto;background:var(--bg3);padding:10px;border-radius:10px;color:var(--tx2)"></pre>':'')
@@ -3686,7 +3686,7 @@ document.addEventListener("visibilitychange",()=>{
 if(trancado()) showLock(); else boot2();
 
 if("serviceWorker" in navigator){
-  window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
+  window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).catch(()=>{}));
 }
 </script>
 </body>

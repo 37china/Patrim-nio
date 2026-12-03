@@ -1,4 +1,4 @@
-const C="mesada-v2";
+const C="mesada-v3";
 const A=["./","./index.html","./manifest.webmanifest","./icon-180.png"];
 self.addEventListener("install",e=>{
   e.waitUntil(caches.open(C).then(c=>c.addAll(A)).then(()=>self.skipWaiting()));
@@ -14,7 +14,8 @@ self.addEventListener("fetch",e=>{
   if(doc){
     // a página: rede primeiro, para as atualizações chegarem; cache só como rede de emergência
     e.respondWith(
-      fetch(e.request).then(res=>{
+      // sem a cache HTTP do browser: senão uma versão nova pode demorar até 10 minutos a chegar
+      fetch(e.request.url,{cache:"no-store",credentials:"same-origin"}).then(res=>{
         if(res&&res.status===200){const cl=res.clone();caches.open(C).then(c=>c.put(e.request,cl));}
         return res;
       }).catch(()=>caches.match(e.request,{ignoreSearch:true}).then(r=>r||caches.match("./index.html")))
