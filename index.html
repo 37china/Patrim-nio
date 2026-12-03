@@ -479,7 +479,7 @@ input:focus,select:focus{outline:none;border-color:var(--ac2)}
 <script>
 "use strict";
 const K="mesada.v1";
-const BUILD="03/12 15:31";
+const BUILD="03/12 15:35";
 const DEF={
  v:1, rendimento:0,
  fixas:[],
@@ -3250,7 +3250,10 @@ async function lerPDF(buf,carregado){
   const doc=await pdfjs.getDocument({data:new Uint8Array(buf),isEvalSupported:false,disableFontFace:true,useSystemFonts:false}).promise;
   const linhas=[];
   for(let n=1;n<=doc.numPages;n++){
-    const pg=await doc.getPage(n), tc=await pg.getTextContent();
+    const pg=await doc.getPage(n);
+    // lê o texto com um leitor à mão, sem "for await": o Safari do iPhone não o suporta em streams
+    const rd=pg.streamTextContent().getReader(), tc={items:[]};
+    for(;;){ const {done,value}=await rd.read(); if(done) break; if(value&&value.items) tc.items.push(...value.items); }
     const its=tc.items.filter(t=>t.str&&t.str.trim()).map(t=>({s:t.str.replace(/\s+/g," ").trim(),x:t.transform[4],y:t.transform[5],w:t.width||0}));
     its.sort((a,b)=>b.y-a.y||a.x-b.x);
     const ls=[];
